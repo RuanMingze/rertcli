@@ -1,0 +1,9 @@
+tsconfig.json
+pnpm-lock.yaml
+package-lock.json
+rertcli.bat
+test-*.js
+.trae/
+.vscode/
+node_modules/
+out.txt

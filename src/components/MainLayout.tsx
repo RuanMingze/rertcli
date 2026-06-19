@@ -1,0 +1,422 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Box } from 'ink';
+import { useInput } from 'ink';
+import { Sidebar } from './Sidebar.js';
+import { ChatArea } from './ChatArea.js';
+import { SessionSettings } from './SessionSettings.js';
+import { AppSettings } from './AppSettings.js';
+import { RenameDialog } from './RenameDialog.js';
+import { SetupPage } from './SetupPage.js';
+import { ConfirmDialog } from './ConfirmDialog.js';
+import { useStore } from '../store/useStore.js';
+import { ConfigManager } from '../utils/config.js';
+import { Message } from '../types/index.js';
+import { CloudflareAIProvider } from '../utils/cloudflare.js';
+import { CommandProcessor, ParsedCommand, CommandResult } from '../utils/commandProcessor.js';
+
+interface MainLayoutProps {
+  config: ConfigManager;
+}
+
+export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
+  const { 
+    sessions, 
+    currentSessionId, 
+    setCurrentSession, 
+    createNewSession, 
+    deleteSession, 
+    renameSession, 
+    togglePinSession,
+    addMessage,
+    updateLastAIMessage,
+    setIsLoading,
+    isLoading,
+    setInputText,
+    inputText,
+    sidebarCollapsed,
+    toggleSidebar
+  } = useStore();
+  
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAppSettings, setShowAppSettings] = useState(false);
+  const [showRenameDialog, setShowRenameDialog] = useState(false);
+  const [showSetup, setShowSetup] = useState(false);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [pendingCommand, setPendingCommand] = useState<ParsedCommand | null>(null);
+  const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
+  const inputRef = useRef(inputText);
+
+  useEffect(() => {
+    inputRef.current = inputText;
+  }, [inputText]);
+
+  useEffect(() => {
+    if (!config.hasApiConfig()) {
+      setShowSetup(true);
+    }
+  }, [config]);
+
+  // 确保有会话
+  useEffect(() => {
+    if (sessions.length === 0) {
+      createNewSession();
+    }
+  }, [sessions, createNewSession]);
+
+  const handleSendMessage = async () => {
+    if (isLoading || !inputRef.current.trim()) return;
+    
+    // 确保有当前会话
+    if (!currentSessionId) {
+      createNewSession();
+      return;
+    }
+    
+    const userInput = inputRef.current;
+    
+    // 添加用户消息
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: userInput,
+      timestamp: new Date(),
+    };
+    addMessage(userMessage);
+    setInputText('');
+
+    setIsLoading(true);
+
+    // 重要：从 store 获取最新的 sessions
+    const latestSessions = useStore.getState().sessions;
+    const latestCurrentId = useStore.getState().currentSessionId;
+    const currentSession = latestSessions.find(s => s.id === latestCurrentId);
+    
+    if (!currentSession) {
+      setIsLoading(false);
+      return;
+    }
+
+    // 添加 AI 消息占位符
+    const aiMessage: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '',
+      timestamp: new Date(),
+    };
+    addMessage(aiMessage);
+
+    let accumulatedContent = '';
+
+    try {
+      const provider = new CloudflareAIProvider({
+        accountId: config.get('user-id'),
+        apiToken: config.get('api-token'),
+        model: config.get('model'),
+        gatewayId: config.get('gateway-id'),
+        workdir: config.getWorkDir()
+      });
+
+      await provider.sendRequest({
+        messages: currentSession.messages,
+        onChunk: (chunk) => {
+          accumulatedContent += chunk;
+          updateLastAIMessage(accumulatedContent);
+        },
+        onComplete: async () => {
+          setIsLoading(false);
+          
+          const parsedCommand = CommandProcessor.parseCommand(accumulatedContent);
+          if (parsedCommand && parsedCommand.type) {
+            setPendingCommand(parsedCommand);
+            setShowConfirmDialog(true);
+          }
+        },
+        onError: (error) => {
+          updateLastAIMessage(`错误: ${error.message}`);
+          setIsLoading(false);
+        }
+      });
+    } catch (error) {
+      updateLastAIMessage(`错误: ${error instanceof Error ? error.message : String(error)}`);
+      setIsLoading(false);
+    }
+  };
+
+  // 只有在主界面时才处理输入
+  useInput((input, key) => {
+    if (showSetup || showSettings || showAppSettings || showRenameDialog) {
+      // 子组件会自己处理输入
+      return;
+    }
+
+    if (key.return) {
+      handleSendMessage();
+      return;
+    }
+
+    if (key.backspace || key.delete) {
+      setInputText(inputRef.current.slice(0, -1));
+      return;
+    }
+
+    if (input && !key.ctrl && !key.meta) {
+      // 优先处理单键命令（只有在输入框为空时才生效）
+      if (inputRef.current === '') {
+        if (input === 'a' || input === 'A') {
+          createNewSession();
+          return;
+        } else if (input >= '1' && input <= '9') {
+          const index = parseInt(input) - 1;
+          const sortedSessions = [...sessions].sort((a, b) => {
+            if (a.isPinned && !b.isPinned) return -1;
+            if (!a.isPinned && b.isPinned) return 1;
+            return 0;
+          });
+          if (index < sortedSessions.length) {
+            setCurrentSession(sortedSessions[index].id);
+          }
+          return;
+        } else if (input === 'm' || input === 'M') {
+          if (sessions.length > 0) {
+            setShowSettings(true);
+          }
+          return;
+        } else if (input === 'c' || input === 'C') {
+          setShowAppSettings(true);
+          return;
+        }
+      }
+
+      // 普通输入
+      setInputText(inputRef.current + input);
+    }
+
+    // 侧边栏切换快捷键（无论是否有输入都生效）
+    if (input === 's' || input === 'S') {
+      if (inputRef.current === '') {
+        toggleSidebar();
+      }
+    }
+  });
+
+  const handleDelete = () => {
+    if (currentSessionId) {
+      deleteSession(currentSessionId);
+    }
+    setShowSettings(false);
+  };
+
+  const handleTogglePin = () => {
+    if (currentSessionId) {
+      togglePinSession(currentSessionId);
+    }
+    setShowSettings(false);
+  };
+
+  const handleRename = () => {
+    setShowSettings(false);
+    setShowRenameDialog(true);
+  };
+
+  const handleRenameConfirm = (newTitle: string) => {
+    if (currentSessionId) {
+      renameSession(currentSessionId, newTitle);
+    }
+    setShowRenameDialog(false);
+  };
+
+  const handleSetupComplete = () => {
+    setShowSetup(false);
+  };
+
+  const handleCommandConfirm = async () => {
+    if (!pendingCommand) return;
+
+    let result: CommandResult;
+    const workdir = config.getWorkDir();
+
+    if (pendingCommand.type === 'writefile' && pendingCommand.filepath && pendingCommand.filetext) {
+      result = await CommandProcessor.executeWriteFile(pendingCommand.filepath, pendingCommand.filetext, workdir);
+    } else if (pendingCommand.type === 'exec' && pendingCommand.command) {
+      result = await CommandProcessor.executeCommand(pendingCommand.command);
+    } else {
+      result = { success: false, message: '无效的命令参数' };
+    }
+
+    setCommandResult(result);
+    setShowConfirmDialog(false);
+    
+    const latestSessions = useStore.getState().sessions;
+    const latestCurrentId = useStore.getState().currentSessionId;
+    let currentSession = latestSessions.find(s => s.id === latestCurrentId);
+    
+    if (currentSession && currentSession.messages.length > 0) {
+      const lastMessage = currentSession.messages[currentSession.messages.length - 1];
+      if (lastMessage.role === 'assistant') {
+        const resultText = '\n\n--- 命令执行结果 ---\n' + (result.success ? '✓ 成功' : '✗ 失败') + '\n' + result.message;
+        updateLastAIMessage(lastMessage.content + resultText);
+      }
+    }
+    
+    setTimeout(() => {
+      setCommandResult(null);
+      setPendingCommand(null);
+      
+      const newSessions = useStore.getState().sessions;
+      const newCurrentId = useStore.getState().currentSessionId;
+      currentSession = newSessions.find(s => s.id === newCurrentId);
+      
+      if (currentSession && currentSession.messages.length > 0) {
+        sendSummaryRequest(result);
+      }
+    }, 500);
+  };
+
+  const sendSummaryRequest = async (result: CommandResult) => {
+    setIsLoading(true);
+    
+    const latestSessions = useStore.getState().sessions;
+    const latestCurrentId = useStore.getState().currentSessionId;
+    const currentSession = latestSessions.find(s => s.id === latestCurrentId);
+    
+    if (!currentSession) {
+      setIsLoading(false);
+      return;
+    }
+
+    const summaryPrompt = `操作${result.success ? '成功' : '失败'}，${result.message}`;
+    
+    const aiMessage: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '',
+      timestamp: new Date(),
+    };
+    addMessage(aiMessage);
+
+    let accumulatedContent = '';
+
+    try {
+      const provider = new CloudflareAIProvider({
+        accountId: config.get('user-id'),
+        apiToken: config.get('api-token'),
+        model: config.get('model'),
+        gatewayId: config.get('gateway-id'),
+        workdir: config.getWorkDir()
+      });
+
+      await provider.sendRequest({
+        messages: [...currentSession.messages, { role: 'user', content: summaryPrompt } as any],
+        onChunk: (chunk) => {
+          accumulatedContent += chunk;
+          updateLastAIMessage(accumulatedContent);
+        },
+        onComplete: () => {
+          setIsLoading(false);
+        },
+        onError: (error) => {
+          updateLastAIMessage(`错误: ${error.message}`);
+          setIsLoading(false);
+        }
+      });
+    } catch (error) {
+      updateLastAIMessage(`错误: ${error instanceof Error ? error.message : String(error)}`);
+      setIsLoading(false);
+    }
+  };
+
+  const handleCommandCancel = () => {
+    setShowConfirmDialog(false);
+    setPendingCommand(null);
+    
+    const latestSessions = useStore.getState().sessions;
+    const latestCurrentId = useStore.getState().currentSessionId;
+    const currentSession = latestSessions.find(s => s.id === latestCurrentId);
+    
+    if (currentSession && currentSession.messages.length > 0) {
+      const lastMessage = currentSession.messages[currentSession.messages.length - 1];
+      if (lastMessage.role === 'assistant') {
+        updateLastAIMessage(lastMessage.content + '\n\n--- 命令已取消 ---');
+      }
+    }
+  };
+
+  if (showSetup) {
+    return (
+      <Box flexDirection="column" height="100%">
+        <SetupPage config={config} onComplete={handleSetupComplete} />
+      </Box>
+    );
+  }
+
+  if (showSettings) {
+    return (
+      <Box flexDirection="row" height="100%">
+        <Sidebar />
+        <Box flexDirection="column" flexGrow={1}>
+          <Box flexGrow={1} />
+          <SessionSettings
+            onClose={() => setShowSettings(false)}
+            onDelete={handleDelete}
+            onRename={handleRename}
+            onTogglePin={handleTogglePin}
+          />
+        </Box>
+      </Box>
+    );
+  }
+
+  if (showAppSettings) {
+    return (
+      <Box flexDirection="row" height="100%">
+        <Sidebar />
+        <Box flexDirection="column" flexGrow={1}>
+          <Box flexGrow={1} />
+          <AppSettings
+            config={config}
+            onClose={() => setShowAppSettings(false)}
+          />
+        </Box>
+      </Box>
+    );
+  }
+
+  if (showRenameDialog) {
+    return (
+      <Box flexDirection="row" height="100%">
+        <Sidebar />
+        <Box flexDirection="column" flexGrow={1}>
+          <Box flexGrow={1} />
+          <RenameDialog
+            initialTitle={sessions.find(s => s.id === currentSessionId)?.title || ''}
+            onConfirm={handleRenameConfirm}
+            onCancel={() => setShowRenameDialog(false)}
+          />
+        </Box>
+      </Box>
+    );
+  }
+
+  if (showConfirmDialog && pendingCommand) {
+    const commandInfo = pendingCommand.type === 'writefile' 
+      ? `写入文件: ${pendingCommand.filepath}`
+      : `执行命令: ${pendingCommand.command}`;
+    
+    return (
+      <ConfirmDialog
+        title="确认执行操作"
+        message={commandInfo}
+        commandType={pendingCommand.type === 'writefile' ? '文件写入' : '命令执行'}
+        onConfirm={handleCommandConfirm}
+        onCancel={handleCommandCancel}
+      />
+    );
+  }
+
+  return (
+    <Box flexDirection="row" height="100%">
+      {!sidebarCollapsed && <Sidebar />}
+      <ChatArea config={config} />
+    </Box>
+  );
+};

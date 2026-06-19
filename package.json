@@ -1,0 +1,42 @@
+{
+  "name": "rertcli",
+  "version": "1.0.6",
+  "description": "A CLI AI assistant with React & Ink",
+  "main": "dist/cli.js",
+  "bin": {
+    "rertcli": "dist/cli.js"
+  },
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "build": "tsc",
+    "dev": "pnpm build && node dist/cli.js",
+    "watch": "tsx watch src/cli.ts",
+    "run": "node dist/cli.js",
+    "prepublishOnly": "npm run build"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "package.json"
+  ],
+  "keywords": [
+    "cli",
+    "ai",
+    "react",
+    "ink"
+  ],
+  "author": "RuanMingze",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@types/node": "^25.8.0",
+    "@types/react": "^19.2.14",
+    "iconv-lite": "^0.6.3",
+    "ink": "^7.0.3",
+    "react": "^19.2.6",
+    "tsx": "^4.22.0",
+    "typescript": "^6.0.3",
+    "zustand": "^5.0.13"
+  }
+}
