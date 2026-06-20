@@ -7,3 +7,4 @@ test-*.js
 .vscode/
 node_modules/
 out.txt
+test.txt

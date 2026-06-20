@@ -38,16 +38,24 @@ export class CloudflareAIProvider implements AIProvider {
 
 当前工作目录：${this.workdir}
 
-重要规则：
-1. 你具备文件操作和命令执行能力
-2. 使用 /term: 命令格式执行操作：
-   - 文件写入：/term: rertai.writefile/filepath="文件路径"/filetext="文件内容"
-   - 命令执行：/term: rertai.exec/cmd="命令"
-3. 带空格的内容必须用双引号包裹
-4. 不要使用 Markdown 格式输出，使用纯文本
-5. 直接输出命令，不要预先描述或模拟任何结果
-6. 不要输出"执行完毕"、"文件列表如下"等模拟信息，直接输出命令
-7. 命令执行后，用自然语言总结结果给用户`
+命令格式：
+- 必须以 /term: 开头
+- 列出目录：/term: rertai.ls/dir="目录路径"
+- 查看文件：/term: rertai.cat/filepath="文件路径"
+- 文件写入：/term: rertai.writefile/filepath="文件路径"/filetext="文件内容"
+- 文件编辑：/term: rertai.edit/filepath="文件路径"/oldtext="旧内容"/newtext="新内容"
+- 文件重写：/term: rertai.rewrite/filepath="文件路径"/filetext="新内容"
+- 切换目录：/term: rertai.cd/dir="目录路径"
+- 命令执行：/term: rertai.exec/cmd="命令"
+
+规则：
+1. 仅输出命令，不要输出任何解释、描述或对话文本
+2. 参数值必须用双引号包裹
+3. 每次输出一条命令
+4. 翻译完整文件时：先用 cat 读取内容，再用 rewrite 重写整个文件
+5. 修改部分内容时：先用 cat 读取内容，再用 edit 修改指定内容
+6. 不要输出模拟对话或示例格式
+7. 命令执行成功后用自然语言总结给用户`
       };
 
       const messages = [

@@ -44,6 +44,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [pendingCommand, setPendingCommand] = useState<ParsedCommand | null>(null);
   const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
+  const [autoExecute, setAutoExecute] = useState(config.get('auto-execute') === 'true');
   const inputRef = useRef(inputText);
 
   useEffect(() => {
@@ -128,7 +129,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
           const parsedCommand = CommandProcessor.parseCommand(accumulatedContent);
           if (parsedCommand && parsedCommand.type) {
             setPendingCommand(parsedCommand);
-            setShowConfirmDialog(true);
+            if (autoExecute) {
+              handleCommandConfirm();
+            } else {
+              setShowConfirmDialog(true);
+            }
           }
         },
         onError: (error) => {
@@ -144,7 +149,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
 
   // 只有在主界面时才处理输入
   useInput((input, key) => {
-    if (showSetup || showSettings || showAppSettings || showRenameDialog) {
+    if (showSetup || showSettings || showAppSettings || showRenameDialog || showConfirmDialog) {
       // 子组件会自己处理输入
       return;
     }
@@ -237,8 +242,22 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
 
     if (pendingCommand.type === 'writefile' && pendingCommand.filepath && pendingCommand.filetext) {
       result = await CommandProcessor.executeWriteFile(pendingCommand.filepath, pendingCommand.filetext, workdir);
+    } else if (pendingCommand.type === 'rewrite' && pendingCommand.filepath && pendingCommand.filetext) {
+      result = await CommandProcessor.executeRewrite(pendingCommand.filepath, pendingCommand.filetext, workdir);
+    } else if (pendingCommand.type === 'edit' && pendingCommand.filepath && pendingCommand.oldtext && pendingCommand.filetext) {
+      result = await CommandProcessor.executeEdit(pendingCommand.filepath, pendingCommand.oldtext, pendingCommand.filetext, workdir);
     } else if (pendingCommand.type === 'exec' && pendingCommand.command) {
       result = await CommandProcessor.executeCommand(pendingCommand.command);
+    } else if (pendingCommand.type === 'cd' && pendingCommand.directory) {
+      result = await CommandProcessor.executeCd(pendingCommand.directory, workdir);
+      if (result.success) {
+        const absolutePath = CommandProcessor.resolvePath(pendingCommand.directory, workdir);
+        config.set('workdir', absolutePath);
+      }
+    } else if (pendingCommand.type === 'cat' && pendingCommand.filepath) {
+      result = await CommandProcessor.executeCat(pendingCommand.filepath, workdir);
+    } else if (pendingCommand.type === 'ls') {
+      result = await CommandProcessor.executeLs(pendingCommand.directory || '', workdir);
     } else {
       result = { success: false, message: '无效的命令参数' };
     }
@@ -272,6 +291,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
     }, 500);
   };
 
+  const handleCommandConfirmAuto = () => {
+    setAutoExecute(true);
+    config.set('auto-execute', 'true');
+    handleCommandConfirm();
+  };
+
   const sendSummaryRequest = async (result: CommandResult) => {
     setIsLoading(true);
     
@@ -284,7 +309,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
       return;
     }
 
-    const summaryPrompt = `操作${result.success ? '成功' : '失败'}，${result.message}`;
+    const summaryPrompt = `命令执行结果：${result.success ? '成功' : '失败'}\n${result.message}\n\n请继续执行下一步操作，如果任务已完成请用自然语言总结给用户。\n\n可用命令格式：/term: rertai.cat/filepath="文件路径" 或 /term: rertai.edit/filepath="文件路径"/oldtext="旧内容"/newtext="新内容"`;
     
     const aiMessage: Message = {
       id: (Date.now() + 1).toString(),
@@ -313,6 +338,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
         },
         onComplete: () => {
           setIsLoading(false);
+          
+          const parsedCommand = CommandProcessor.parseCommand(accumulatedContent);
+          if (parsedCommand && parsedCommand.type) {
+            setPendingCommand(parsedCommand);
+            if (autoExecute) {
+              handleCommandConfirm();
+            } else {
+              setShowConfirmDialog(true);
+            }
+          }
         },
         onError: (error) => {
           updateLastAIMessage(`错误: ${error.message}`);
@@ -398,16 +433,48 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
   }
 
   if (showConfirmDialog && pendingCommand) {
-    const commandInfo = pendingCommand.type === 'writefile' 
-      ? `写入文件: ${pendingCommand.filepath}`
-      : `执行命令: ${pendingCommand.command}`;
+    let commandInfo: string;
+    let commandType: string;
+    
+    if (pendingCommand.type === 'writefile') {
+      commandInfo = `写入文件: ${pendingCommand.filepath}`;
+      commandType = '文件写入';
+    } else if (pendingCommand.type === 'rewrite') {
+      const textPreview = pendingCommand.filetext && pendingCommand.filetext.length > 50 
+        ? pendingCommand.filetext.substring(0, 50) + '...' 
+        : pendingCommand.filetext;
+      commandInfo = `重写文件: ${pendingCommand.filepath}\n新内容预览: "${textPreview}"`;
+      commandType = '文件重写';
+    } else if (pendingCommand.type === 'edit') {
+      const oldTextPreview = pendingCommand.oldtext && pendingCommand.oldtext.length > 30 
+        ? pendingCommand.oldtext.substring(0, 30) + '...' 
+        : pendingCommand.oldtext;
+      const newTextPreview = pendingCommand.filetext && pendingCommand.filetext.length > 30 
+        ? pendingCommand.filetext.substring(0, 30) + '...' 
+        : pendingCommand.filetext;
+      commandInfo = `编辑文件: ${pendingCommand.filepath}\n替换: "${oldTextPreview}" -> "${newTextPreview}"`;
+      commandType = '文件编辑';
+    } else if (pendingCommand.type === 'cd') {
+      commandInfo = `切换目录: ${pendingCommand.directory}`;
+      commandType = '目录切换';
+    } else if (pendingCommand.type === 'cat') {
+      commandInfo = `查看文件: ${pendingCommand.filepath}`;
+      commandType = '查看文件';
+    } else if (pendingCommand.type === 'ls') {
+      commandInfo = `列出目录: ${pendingCommand.directory || '当前目录'}`;
+      commandType = '列出目录';
+    } else {
+      commandInfo = `执行命令: ${pendingCommand.command}`;
+      commandType = '命令执行';
+    }
     
     return (
       <ConfirmDialog
         title="确认执行操作"
         message={commandInfo}
-        commandType={pendingCommand.type === 'writefile' ? '文件写入' : '命令执行'}
+        commandType={commandType}
         onConfirm={handleCommandConfirm}
+        onConfirmAuto={handleCommandConfirmAuto}
         onCancel={handleCommandCancel}
       />
     );

@@ -38,7 +38,8 @@ export class ConfigManager {
       'api-token': '',
       'model': '@cf/qwen/qwen3-30b-a3b-fp8',
       'gateway-id': '',
-      'workdir': process.cwd()
+      'workdir': process.cwd(),
+      'auto-execute': 'false'
     };
   }
 

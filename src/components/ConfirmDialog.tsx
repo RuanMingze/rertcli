@@ -7,6 +7,7 @@ interface ConfirmDialogProps {
   message: string;
   commandType: string;
   onConfirm: () => void;
+  onConfirmAuto: () => void;
   onCancel: () => void;
 }
 
@@ -15,11 +16,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   message,
   commandType,
   onConfirm,
+  onConfirmAuto,
   onCancel
 }) => {
   useInput((input, key) => {
     if (input === 'y' || input === 'Y') {
       onConfirm();
+    } else if (input === 'a' || input === 'A') {
+      onConfirmAuto();
     } else if (input === 'n' || input === 'N' || key.escape) {
       onCancel();
     }
@@ -42,9 +46,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               命令类型: {commandType}
             </Text>
           </Box>
-          <Box marginTop={2} flexDirection="row" gap={4}>
+          <Box marginTop={2} flexDirection="row" gap={3} flexWrap="wrap">
             <Text color="#22c55e" bold>
               [Y] 确认执行
+            </Text>
+            <Text color="#3b82f6" bold>
+              [A] 确认并下次自动执行
             </Text>
             <Text color="#ef4444" bold>
               [N] 取消

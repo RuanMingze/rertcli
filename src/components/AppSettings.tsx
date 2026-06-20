@@ -12,7 +12,7 @@ interface ConfigItem {
   key: string;
   label: string;
   value: string;
-  type: 'input' | 'password' | 'select' | 'action';
+  type: 'input' | 'password' | 'select' | 'action' | 'toggle';
   options?: ModelOption[];
   action?: () => void;
 }
@@ -40,6 +40,7 @@ export const AppSettings: React.FC<AppSettingsProps> = ({ config, onClose }) => 
     { key: 'model', label: 'AI 模型', value: config.get('model'), type: 'select', options: modelOptions },
     { key: 'gateway-id', label: 'Gateway ID', value: config.get('gateway-id'), type: 'input' },
     { key: 'workdir', label: '工作目录', value: config.getWorkDir(), type: 'input' },
+    { key: 'auto-execute', label: '自动执行命令', value: config.get('auto-execute'), type: 'toggle' },
   ];
 
   const menuItems: ConfigItem[] = [
@@ -50,6 +51,9 @@ export const AppSettings: React.FC<AppSettingsProps> = ({ config, onClose }) => 
           const currentIndex = modelOptions.findIndex((opt: ModelOption) => opt.value === item.value);
           const nextIndex = (currentIndex + 1) % modelOptions.length;
           config.set(item.key, modelOptions[nextIndex].value);
+        } else if (item.type === 'toggle') {
+          const currentValue = config.get(item.key) === 'true';
+          config.set(item.key, currentValue ? 'false' : 'true');
         } else {
           setEditField(item.key);
           setEditValue(item.value);
@@ -97,6 +101,9 @@ export const AppSettings: React.FC<AppSettingsProps> = ({ config, onClose }) => 
     if (item.type === 'select' && item.options) {
       const option = item.options.find((opt: ModelOption) => opt.value === item.value);
       return option?.label || item.value;
+    }
+    if (item.type === 'toggle') {
+      return item.value === 'true' ? '开启' : '关闭';
     }
     return item.value;
   };
