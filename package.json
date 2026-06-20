@@ -1,6 +1,6 @@
 {
   "name": "rertcli",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "description": "A CLI AI assistant with React & Ink",
   "main": "dist/cli.js",
   "bin": {
