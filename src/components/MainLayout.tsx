@@ -46,6 +46,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
   const [commandResult, setCommandResult] = useState<CommandResult | null>(null);
   const [autoExecute, setAutoExecute] = useState(config.get('auto-execute') === 'true');
   const inputRef = useRef(inputText);
+  const providerRef = useRef<CloudflareAIProvider | null>(null);
 
   useEffect(() => {
     inputRef.current = inputText;
@@ -116,6 +117,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
         gatewayId: config.get('gateway-id'),
         workdir: config.getWorkDir()
       });
+      providerRef.current = provider;
 
       await provider.sendRequest({
         messages: currentSession.messages,
@@ -147,10 +149,25 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
     }
   };
 
+  // 取消AI回答
+  const handleCancelResponse = () => {
+    if (isLoading && providerRef.current) {
+      providerRef.current.cancel();
+      setIsLoading(false);
+      updateLastAIMessage('（回答已取消）');
+    }
+  };
+
   // 只有在主界面时才处理输入
   useInput((input, key) => {
     if (showSetup || showSettings || showAppSettings || showRenameDialog || showConfirmDialog) {
       // 子组件会自己处理输入
+      return;
+    }
+
+    // U 键取消AI回答（仅在AI回复时且输入框为空时生效）
+    if ((input === 'u' || input === 'U') && isLoading && inputRef.current === '') {
+      handleCancelResponse();
       return;
     }
 
@@ -258,6 +275,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
       result = await CommandProcessor.executeCat(pendingCommand.filepath, workdir);
     } else if (pendingCommand.type === 'ls') {
       result = await CommandProcessor.executeLs(pendingCommand.directory || '', workdir);
+    } else if (pendingCommand.type === 'copy' && pendingCommand.filepath && pendingCommand.destpath) {
+      result = await CommandProcessor.executeCopy(pendingCommand.filepath, pendingCommand.destpath, workdir);
+    } else if (pendingCommand.type === 'move' && pendingCommand.filepath && pendingCommand.destpath) {
+      result = await CommandProcessor.executeMove(pendingCommand.filepath, pendingCommand.destpath, workdir);
+    } else if (pendingCommand.type === 'delete' && pendingCommand.filepath) {
+      result = await CommandProcessor.executeDelete(pendingCommand.filepath, workdir);
     } else {
       result = { success: false, message: '无效的命令参数' };
     }
@@ -329,6 +352,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
         gatewayId: config.get('gateway-id'),
         workdir: config.getWorkDir()
       });
+      providerRef.current = provider;
 
       await provider.sendRequest({
         messages: [...currentSession.messages, { role: 'user', content: summaryPrompt } as any],
@@ -463,6 +487,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ config }) => {
     } else if (pendingCommand.type === 'ls') {
       commandInfo = `列出目录: ${pendingCommand.directory || '当前目录'}`;
       commandType = '列出目录';
+    } else if (pendingCommand.type === 'copy') {
+      commandInfo = `复制文件: ${pendingCommand.filepath} -> ${pendingCommand.destpath}`;
+      commandType = '文件复制';
+    } else if (pendingCommand.type === 'move') {
+      commandInfo = `移动文件: ${pendingCommand.filepath} -> ${pendingCommand.destpath}`;
+      commandType = '文件移动';
+    } else if (pendingCommand.type === 'delete') {
+      commandInfo = `删除文件: ${pendingCommand.filepath}`;
+      commandType = '文件删除';
     } else {
       commandInfo = `执行命令: ${pendingCommand.command}`;
       commandType = '命令执行';

@@ -4,6 +4,7 @@ import React from 'react';
 import { render } from 'ink';
 import App from './App.js';
 import { ConfigManager } from './utils/config.js';
+import { checkAdminAndWarn } from './utils/admin.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -125,5 +126,6 @@ RertCLI - AI 命令行助手
     }
 
   default:
+    checkAdminAndWarn();
     render(React.createElement(App, { config }));
 }

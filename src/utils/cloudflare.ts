@@ -5,6 +5,7 @@ export class CloudflareAIProvider implements AIProvider {
   private apiToken: string;
   private model: string;
   private workdir: string;
+  private abortController: AbortController | null = null;
 
   constructor(config: {
     gatewayId?: string;
@@ -19,6 +20,13 @@ export class CloudflareAIProvider implements AIProvider {
     
     // API 端点
     this.baseUrl = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/ai`;
+  }
+
+  cancel(): void {
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
   }
 
   async sendRequest(request: AIRequest): Promise<void> {
@@ -45,6 +53,9 @@ export class CloudflareAIProvider implements AIProvider {
 - 文件写入：/term: rertai.writefile/filepath="文件路径"/filetext="文件内容"
 - 文件编辑：/term: rertai.edit/filepath="文件路径"/oldtext="旧内容"/newtext="新内容"
 - 文件重写：/term: rertai.rewrite/filepath="文件路径"/filetext="新内容"
+- 文件复制：/term: rertai.copy/src="源路径"/dest="目标路径"
+- 文件移动：/term: rertai.move/src="源路径"/dest="目标路径"
+- 文件删除：/term: rertai.delete/filepath="文件路径"
 - 切换目录：/term: rertai.cd/dir="目录路径"
 - 命令执行：/term: rertai.exec/cmd="命令"
 
@@ -66,6 +77,8 @@ export class CloudflareAIProvider implements AIProvider {
         }))
       ];
 
+      this.abortController = new AbortController();
+
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -76,7 +89,8 @@ export class CloudflareAIProvider implements AIProvider {
           messages,
           stream: true,
           max_tokens: 4096
-        })
+        }),
+        signal: this.abortController.signal
       });
 
       if (!response.ok) {
@@ -148,7 +162,12 @@ export class CloudflareAIProvider implements AIProvider {
 
       request.onComplete?.('');
     } catch (error) {
-      request.onError?.(error instanceof Error ? error : new Error(String(error)));
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      // 忽略用户主动取消的操作
+      if (errorMessage.includes('aborted') || errorMessage.includes('AbortError')) {
+        return;
+      }
+      request.onError?.(error instanceof Error ? error : new Error(errorMessage));
     }
   }
 

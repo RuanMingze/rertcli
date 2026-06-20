@@ -9,12 +9,13 @@ export interface CommandResult {
 }
 
 export interface ParsedCommand {
-  type: 'writefile' | 'exec' | 'cd' | 'cat' | 'ls' | 'edit' | 'rewrite' | null;
+  type: 'writefile' | 'exec' | 'cd' | 'cat' | 'ls' | 'edit' | 'rewrite' | 'copy' | 'move' | 'delete' | null;
   filepath?: string;
   filetext?: string;
   command?: string;
   directory?: string;
   oldtext?: string;
+  destpath?: string;
 }
 
 export class CommandProcessor {
@@ -132,6 +133,49 @@ export class CommandProcessor {
       };
     }
 
+    if (fullCommand.startsWith('rertai.copy')) {
+      const srcMatch = fullCommand.match(/src="([^"]+)"|src=([^\s\/]+)/);
+      const destMatch = fullCommand.match(/dest="([^"]+)"|dest=(.+?)(?=\s*\/|$)/s);
+      
+      if (!srcMatch || !destMatch) {
+        return null;
+      }
+
+      return {
+        type: 'copy',
+        filepath: srcMatch[1] || srcMatch[2],
+        destpath: destMatch[1] || (destMatch[2] || '').trim()
+      };
+    }
+
+    if (fullCommand.startsWith('rertai.move')) {
+      const srcMatch = fullCommand.match(/src="([^"]+)"|src=([^\s\/]+)/);
+      const destMatch = fullCommand.match(/dest="([^"]+)"|dest=(.+?)(?=\s*\/|$)/s);
+      
+      if (!srcMatch || !destMatch) {
+        return null;
+      }
+
+      return {
+        type: 'move',
+        filepath: srcMatch[1] || srcMatch[2],
+        destpath: destMatch[1] || (destMatch[2] || '').trim()
+      };
+    }
+
+    if (fullCommand.startsWith('rertai.delete')) {
+      const filepathMatch = fullCommand.match(/filepath="([^"]+)"|filepath=([^\s\/]+)/);
+      
+      if (!filepathMatch) {
+        return null;
+      }
+
+      return {
+        type: 'delete',
+        filepath: filepathMatch[1] || filepathMatch[2]
+      };
+    }
+
     return {
       type: 'exec',
       command: fullCommand
@@ -160,7 +204,7 @@ export class CommandProcessor {
       
       return {
         success: true,
-        message: `文件写入成功！\n相对路径: ${filepath}\n绝对路径: ${absolutePath}\n大小: ${stats.size} 字节`
+        message: `文件写入成功！\n路径: ${absolutePath}\n文件大小: ${stats.size} 字节`
       };
     } catch (error) {
       return {
@@ -374,16 +418,16 @@ export class CommandProcessor {
     return new Promise(async (resolve) => {
       let stdout = '';
       let stderr = '';
-      
+
       const isWindows = process.platform === 'win32';
       const shell = isWindows ? 'cmd.exe' : '/bin/sh';
       const shellArg = isWindows ? '/c' : '-c';
-      
+
       const child = spawn(shell, [shellArg, command], {
         timeout: 30000,
         windowsHide: true
       });
-      
+
       child.stdout?.on('data', (data) => {
         if (isWindows) {
           stdout += this.decodeGBK(data);
@@ -391,7 +435,7 @@ export class CommandProcessor {
           stdout += data.toString();
         }
       });
-      
+
       child.stderr?.on('data', (data) => {
         if (isWindows) {
           stderr += this.decodeGBK(data);
@@ -399,14 +443,14 @@ export class CommandProcessor {
           stderr += data.toString();
         }
       });
-      
+
       child.on('error', (error) => {
         resolve({
           success: false,
           message: `命令执行失败！\n命令: ${command}\n错误: ${error.message}`
         });
       });
-      
+
       child.on('close', (code) => {
         if (code !== 0) {
           resolve({
@@ -430,5 +474,105 @@ export class CommandProcessor {
 
   static hasCommand(text: string): boolean {
     return /\/term:\s*/.test(text);
+  }
+
+  static async executeCopy(src: string, dest: string, workdir: string = process.cwd()): Promise<CommandResult> {
+    try {
+      const srcPath = this.resolvePath(src, workdir);
+      const destPath = this.resolvePath(dest, workdir);
+      
+      if (!fs.existsSync(srcPath)) {
+        return {
+          success: false,
+          message: `源文件不存在！\n路径: ${srcPath}`
+        };
+      }
+      
+      if (!fs.statSync(srcPath).isFile()) {
+        return {
+          success: false,
+          message: `源路径不是有效的文件！\n路径: ${srcPath}`
+        };
+      }
+
+      fs.copyFileSync(srcPath, destPath);
+      
+      const stats = fs.statSync(destPath);
+      
+      return {
+        success: true,
+        message: `文件复制成功！\n源路径: ${srcPath}\n目标路径: ${destPath}\n文件大小: ${stats.size} 字节`
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `复制文件失败！\n源路径: ${src}\n目标路径: ${dest}\n错误: ${error instanceof Error ? error.message : String(error)}`
+      };
+    }
+  }
+
+  static async executeMove(src: string, dest: string, workdir: string = process.cwd()): Promise<CommandResult> {
+    try {
+      const srcPath = this.resolvePath(src, workdir);
+      const destPath = this.resolvePath(dest, workdir);
+      
+      if (!fs.existsSync(srcPath)) {
+        return {
+          success: false,
+          message: `源文件不存在！\n路径: ${srcPath}`
+        };
+      }
+      
+      if (!fs.statSync(srcPath).isFile()) {
+        return {
+          success: false,
+          message: `源路径不是有效的文件！\n路径: ${srcPath}`
+        };
+      }
+
+      fs.renameSync(srcPath, destPath);
+      
+      return {
+        success: true,
+        message: `文件移动成功！\n源路径: ${srcPath}\n目标路径: ${destPath}`
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `移动文件失败！\n源路径: ${src}\n目标路径: ${dest}\n错误: ${error instanceof Error ? error.message : String(error)}`
+      };
+    }
+  }
+
+  static async executeDelete(filepath: string, workdir: string = process.cwd()): Promise<CommandResult> {
+    try {
+      const absolutePath = this.resolvePath(filepath, workdir);
+      
+      if (!fs.existsSync(absolutePath)) {
+        return {
+          success: false,
+          message: `文件不存在！\n路径: ${absolutePath}`
+        };
+      }
+      
+      if (!fs.statSync(absolutePath).isFile()) {
+        return {
+          success: false,
+          message: `不是有效的文件！\n路径: ${absolutePath}`
+        };
+      }
+
+      fs.unlinkSync(absolutePath);
+      
+      return {
+        success: true,
+        message: `文件删除成功！\n路径: ${absolutePath}`
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `删除文件失败！\n路径: ${filepath}\n错误: ${error instanceof Error ? error.message : String(error)}`
+      };
+    }
   }
 }
